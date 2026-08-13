@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>模拟抢票 · ticket-grabber 演示页</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: linear-gradient(135deg, #1a1a2e, #16213e);
+    min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    color: #eee;
+  }
+  .card {
+    width: 520px; max-width: 92vw;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    padding: 32px;
+    backdrop-filter: blur(6px);
+    text-align: center;
+  }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { font-size: 13px; color: #9aa; margin-bottom: 26px; }
+  .countdown-box { margin-bottom: 26px; }
+  .countdown-box .label { font-size: 14px; color: #bbc; margin-bottom: 8px; }
+  #countdown {
+    font-size: 56px; font-weight: bold;
+    font-variant-numeric: tabular-nums;
+    color: #ffd166;
+    text-shadow: 0 0 24px rgba(255,209,102,0.35);
+  }
+  .btn {
+    display: block; width: 100%; padding: 14px; font-size: 18px;
+    border: none; border-radius: 10px; cursor: pointer;
+    background: #ff6b6b; color: #fff; font-weight: bold;
+    transition: all .15s;
+  }
+  .btn:disabled { background: #555; color: #999; cursor: not-allowed; }
+  .btn:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(255,107,107,.4); }
+  .btn.primary { background: #06d6a0; }
+  .btn.primary:hover { box-shadow: 0 6px 18px rgba(6,214,160,.4); }
+  .hidden { display: none; }
+  .form-group { text-align: left; margin-bottom: 16px; }
+  .form-group label { display: block; font-size: 14px; color: #bbc; margin-bottom: 6px; }
+  .form-group select, .form-group input {
+    width: 100%; padding: 10px; font-size: 15px;
+    background: #1e2a45; color: #eee;
+    border: 1px solid rgba(255,255,255,0.15); border-radius: 8px;
+  }
+  .attendee { font-size: 15px; padding: 10px; background: #1e2a45; border-radius: 8px; text-align: left; }
+  .attendee .ok { float: right; color: #06d6a0; font-size: 13px; }
+  #success-toast {
+    font-size: 22px; color: #06d6a0; padding: 20px 0;
+    animation: pop .4s ease;
+  }
+  @keyframes pop { from { transform: scale(.9); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .hint { margin-top: 20px; font-size: 13px; color: #8a9; }
+  /* 模拟滑块 */
+  #captcha-box {
+    text-align: center; padding: 16px; margin-top: 16px;
+    background: #1e2a45; border: 1px dashed #ffd166; border-radius: 10px;
+  }
+  #captcha-box .t { font-size: 14px; color: #ffd166; margin-bottom: 10px; }
+  #captcha-box input[type=range] { width: 100%; }
+  #captcha-box .tip { font-size: 12px; color: #8a9; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🎫 周杰伦「嘉年华」世界巡回演唱会 · 上海站</h1>
+  <p class="sub">ticket-grabber 本地模拟抢票页 · 不联网 · 用于测试框架</p>
+
+  <!-- 阶段 1：开售前，倒计时 + 灰色购买按钮 -->
+  <div id="stage-pre">
+    <div class="countdown-box">
+      <div class="label">距离开售</div>
+      <div id="countdown">00:20</div>
+    </div>
+    <button id="buy-btn" class="btn" disabled>立即购买</button>
+  </div>
+
+  <!-- 阶段 2：下单表单 -->
+  <div id="stage-form" class="hidden">
+    <div class="form-group">
+      <label>票档</label>
+      <select id="tier">
+        <option value="inner">内场 VIP  ¥1980</option>
+        <option value="a1">看台 A    ¥1280</option>
+        <option value="b2">看台 B    ¥880</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>数量</label>
+      <input id="quantity" type="number" min="1" max="2" value="1">
+    </div>
+    <div class="form-group">
+      <label>观演人</label>
+      <div class="attendee">王xx（本人）<span class="ok">已实名</span></div>
+    </div>
+    <button id="submit-btn" class="btn primary">提交订单</button>
+
+    <!-- 可选：模拟验证码（URL 加 ?captcha=1 才会出现） -->
+    <div id="captcha-box" class="hidden">
+      <div class="t">🤖 请拖动滑块完成验证</div>
+      <input type="range" id="captcha-slider" min="0" max="100" value="0">
+      <div class="tip">拖动到底部即可通过（模拟人工处理）</div>
+    </div>
+  </div>
+
+  <!-- 阶段 3：抢票成功 -->
+  <div id="stage-success" class="hidden">
+    <div id="success-toast">🎉 抢票成功！请在 15 分钟内完成支付</div>
+  </div>
+
+  <p id="waiting-hint" class="hint">页面加载中...</p>
+</div>
+
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var SALE_SECONDS = parseInt(params.get('sec') || '20', 10);   // 倒计时秒数，?sec=5 可改
+  var WITH_CAPTCHA = params.get('captcha') === '1';              // 是否模拟验证码
+
+  var countdownEl = document.getElementById('countdown');
+  var preEl = document.getElementById('stage-pre');
+  var formEl = document.getElementById('stage-form');
+  var successEl = document.getElementById('stage-success');
+  var buyBtn = document.getElementById('buy-btn');
+  var submitBtn = document.getElementById('submit-btn');
+  var hintEl = document.getElementById('waiting-hint');
+  var captchaBox = document.getElementById('captcha-box');
+  var slider = document.getElementById('captcha-slider');
+
+  // ---------- 倒计时 ----------
+  var remain = SALE_SECONDS;
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function render() {
+    var m = Math.floor(remain / 60), s = remain % 60;
+    countdownEl.textContent = pad(m) + ':' + pad(s);
+  }
+  render();
+
+  var timer = setInterval(function () {
+    remain--;
+    render();
+    if (remain <= 0) {
+      clearInterval(timer);
+      startSale();
+    }
+  }, 1000);
+
+  // ---------- 开售：解锁购买按钮 ----------
+  function startSale() {
+    buyBtn.disabled = false;           // 按钮变可点，这是机器人等待的信号
+    hintEl.textContent = '已开售，点击立即购买！';
+  }
+
+  // ---------- 立即购买 → 下单表单 ----------
+  buyBtn.addEventListener('click', function () {
+    if (buyBtn.disabled) return;
+    preEl.classList.add('hidden');
+    formEl.classList.remove('hidden');
+    hintEl.textContent = '已进入下单页，选择票档与数量';
+  });
+
+  // ---------- 提交订单 ----------
+  submitBtn.addEventListener('click', function () {
+    submitBtn.disabled = true;
+    hintEl.textContent = '提交中，请稍候...';
+
+    setTimeout(function () {
+      if (WITH_CAPTCHA) {
+        // 模拟风控：弹验证码，人工拖完才放行
+        captchaBox.classList.remove('hidden');
+        hintEl.textContent = '⚠ 验证码已出现，请手动拖动滑块';
+        return;
+      }
+      finishOrder();
+    }, 600 + Math.random() * 500);     // 模拟网络延迟
+  });
+
+  // 滑块拖到底 → 通过验证 → 完成下单
+  slider.addEventListener('input', function () {
+    if (slider.value >= 100) {
+      captchaBox.classList.add('hidden');
+      finishOrder();
+    }
+  });
+
+  function finishOrder() {
+    formEl.classList.add('hidden');
+    successEl.classList.remove('hidden');
+    hintEl.textContent = '订单已提交，请在 15 分钟内完成支付';
+  }
+})();
+</script>
+</body>
+</html>
